@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mixy Alliance — Desert Storm Command Hub</title>
+  <meta name="description" content="Mixy Alliance Desert Storm registration, roster, and battle plan hub." />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0c0b07; }
+    #root { min-height: 100vh; }
+    #splash {
+      position: fixed; inset: 0; background: #0c0b07;
+      display: grid; place-items: center; z-index: 9999; transition: opacity .4s;
+    }
+    #splash p {
+      font-family: 'Chakra Petch', monospace; color: #e0922f;
+      letter-spacing: 3px; font-size: 13px; text-transform: uppercase; margin-top: 14px;
+    }
+    .splash-emblem {
+      width: 52px; height: 52px; border: 2px solid #e0922f;
+      transform: rotate(45deg); display: grid; place-items: center;
+      background: rgba(224,146,47,.08);
+    }
+    .splash-emblem span {
+      transform: rotate(-45deg); font-family: 'Chakra Petch', monospace;
+      font-weight: 700; color: #f0b454; font-size: 22px;
+    }
+  </style>
+</head>
+<body>
+  <div id="splash">
+    <div style="text-align:center">
+      <div class="splash-emblem"><span>M</span></div>
+      <p>Loading Command Hub…</p>
+    </div>
+  </div>
+  <div id="root"></div>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+</html>
