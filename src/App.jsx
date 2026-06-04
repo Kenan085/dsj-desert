@@ -1,10 +1,19 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { STORE } from './firebase.js'
-import { I18N, LANGS, PASSWORDS } from './data.js'
+import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react'
+import { STORE, AUTH } from './firebase.js'
+import { I18N, LANGS } from './data.js'
 import { CSS } from './styles.js'
-import { rankTeam, teamLabel, teamServer, teamKorea, tf, fmtPower, uid, escapeHtml, downloadWord } from './utils.js'
+import { rankTeam, teamLabel, teamServer, teamArab, tf, fmtPower, uid, escapeHtml, downloadWord } from './utils.js'
 import { FACILITIES, MAIN_SLOTS, SUB_SLOTS, CAP } from './data.js'
 import * as XLSX from 'xlsx'
+
+// 3D cinematic map — lazy-loaded so three.js never enters the main bundle.
+const CinematicMap = lazy(() => import('./CinematicMap.jsx'))
+function hasWebGL() {
+  try {
+    const c = document.createElement('canvas')
+    return !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')))
+  } catch { return false }
+}
 
 /* ── Battlefield Map ── */
 const TIER_COLOR = { prize: '#f0b454', start: '#7fa84a', t10: '#e0922f', t20: '#cdb07a' }
@@ -32,9 +41,9 @@ function BattlefieldMap({ t }) {
         <line x1="400" y1="512" x2="400" y2="334" stroke="#e0922f" strokeWidth="2" strokeDasharray="6 6" opacity="0.8" />
         <line x1="400" y1="68" x2="400" y2="266" stroke="#cf4a32" strokeWidth="1.5" strokeDasharray="5 7" opacity="0.5" />
         <rect x="262" y="26" width="276" height="42" rx="3" fill="rgba(207,74,50,0.16)" stroke="#cf4a32" strokeWidth="1.5" />
-        <text x="400" y="53" textAnchor="middle" fontFamily="'Chakra Petch','Noto Sans KR'" fontSize="15" fontWeight="700" fill="#e08a76" letterSpacing="1">{t.map_enemy}</text>
+        <text x="400" y="53" textAnchor="middle" fontFamily="'Chakra Petch','Noto Sans Arabic'" fontSize="15" fontWeight="700" fill="#e08a76" letterSpacing="1">{t.map_enemy}</text>
         <rect x="262" y="512" width="276" height="42" rx="3" fill="rgba(127,168,74,0.16)" stroke="#7fa84a" strokeWidth="1.5" />
-        <text x="400" y="539" textAnchor="middle" fontFamily="'Chakra Petch','Noto Sans KR'" fontSize="15" fontWeight="700" fill="#a7c66f" letterSpacing="1">{t.map_you}</text>
+        <text x="400" y="539" textAnchor="middle" fontFamily="'Chakra Petch','Noto Sans Arabic'" fontSize="15" fontWeight="700" fill="#a7c66f" letterSpacing="1">{t.map_you}</text>
         {MAP_NODES.map((n) => {
           const c = TIER_COLOR[n.tier]
           return (
@@ -44,7 +53,7 @@ function BattlefieldMap({ t }) {
               <text x={n.x} y={n.y + (n.tier === 'prize' ? 7 : 5)} textAnchor="middle"
                 fontFamily="'Chakra Petch'" fontSize={n.tier === 'prize' ? 24 : 15} fontWeight="700" fill={c}>{n.num}</text>
               <text x={n.x} y={n.y + n.r + 15} textAnchor="middle"
-                fontFamily="'Chakra Petch','Noto Sans KR'" fontSize="11.5" fontWeight="600" fill="#cbbf9e">{t[n.key]}</text>
+                fontFamily="'Chakra Petch','Noto Sans Arabic'" fontSize="11.5" fontWeight="600" fill="#cbbf9e">{t[n.key]}</text>
             </g>
           )
         })}
@@ -59,42 +68,40 @@ function BattlefieldMap({ t }) {
   )
 }
 
-/* ── Login ── */
-function LoginGate({ t, onEnter, langSwitch }) {
-  const [tier, setTier] = useState('viewer')
+/* ── Management Login ── */
+function ManagementLogin({ t, onClose }) {
+  const [email, setEmail] = useState('')
   const [pw, setPw] = useState('')
   const [err, setErr] = useState('')
-  const submit = () => {
-    setErr('')
-    if (tier === 'viewer') return onEnter('viewer')
-    if (tier === 'member') return pw === PASSWORDS.member ? onEnter('member') : setErr(t.err_member)
-    if (tier === 'management') return pw === PASSWORDS.management ? onEnter('management') : setErr(t.err_mgmt)
+  const [busy, setBusy] = useState(false)
+  const submit = async () => {
+    setErr(''); setBusy(true)
+    try { await AUTH.signInManager(email.trim(), pw); onClose() }
+    catch { setErr(t.err_mgmt || 'Sign-in failed. Check your email and password.') }
+    finally { setBusy(false) }
   }
   return (
-    <div className="ds-root">
-      <style>{CSS}</style>
-      <div className="ds-login">
-        <div className="ds-loginbox">
-          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>{langSwitch}</div>
-          <div className="ds-brand" style={{ justifyContent: 'center', marginBottom: 6 }}>
-            <div className="ds-emblem"><span>M</span></div>
-            <div><h1 style={{ fontSize: 22 }}>Mixy Alliance</h1><p>{t.brand_sub}</p></div>
-          </div>
-          <p className="tagline">{t.login_select}</p>
-          {[['viewer', t.tier_viewer_t, t.tier_viewer_d], ['member', t.tier_member_t, t.tier_member_d], ['management', t.tier_mgmt_t, t.tier_mgmt_d]].map(([id, tt, td]) => (
-            <div key={id} className={'tier' + (tier === id ? ' on' : '')} onClick={() => { setTier(id); setErr('') }}>
-              <h4>{tt}</h4><p>{td}</p>
-            </div>
-          ))}
-          {tier !== 'viewer' && (
-            <div className="ds-field" style={{ marginTop: 16 }}>
-              <label className="ds-label">{t.pw_label}</label>
-              <input className="ds-input" type="password" value={pw} autoFocus
-                onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder={t.pw_ph} />
-            </div>
-          )}
-          <p className="err">{err}</p>
-          <button className="ds-btn" style={{ width: '100%', marginTop: 4 }} onClick={submit}>{t.enter_btn}</button>
+    <div className="ds-login" style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(8,7,4,.72)' }}>
+      <div className="ds-loginbox">
+        <div className="ds-brand" style={{ justifyContent: 'center', marginBottom: 10 }}>
+          <div className="ds-emblem"><span>DSJ</span></div>
+          <div><h1 style={{ fontSize: 20 }}>{t.role_mgmt}</h1></div>
+        </div>
+        <div className="ds-field">
+          <label className="ds-label">Email</label>
+          <input className="ds-input" type="email" autoFocus value={email}
+            onChange={(e) => setEmail(e.target.value)} placeholder="manager@example.com" />
+        </div>
+        <div className="ds-field">
+          <label className="ds-label">{t.pw_label}</label>
+          <input className="ds-input" type="password" value={pw}
+            onChange={(e) => setPw(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder={t.pw_ph} />
+        </div>
+        <p className="err">{err}</p>
+        <div className="flexbtns" style={{ marginTop: 4 }}>
+          <button className="ds-btn" style={{ flex: 1 }} disabled={busy} onClick={submit}>{t.enter_btn}</button>
+          <button className="ds-btn ghost" disabled={busy} onClick={onClose}>{t.cancel}</button>
         </div>
       </div>
     </div>
@@ -105,12 +112,25 @@ function LoginGate({ t, onEnter, langSwitch }) {
 function Guidelines({ t }) {
   const structs = ['fac_silo', 'fac_refinery', 'fac_hospital', 'fac_tech', 'fac_info', 'fac_arsenal', 'fac_merc', 'fac_oilfields']
   const unlockFor = (k) => { const f = FACILITIES.find((f) => f.nameKey === k); return f ? t[f.unlockKey] : '' }
+  const [view3d, setView3d] = useState(false)
+  const webgl = useMemo(hasWebGL, [])
   return (
     <>
       <div className="ds-panel">
-        <h2 className="ds-h2">{t.map_t}</h2>
-        <p className="ds-sub">{t.map_sub}</p>
-        <BattlefieldMap t={t} />
+        <div className="flexbtns" style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+          <div><h2 className="ds-h2">{t.map_t}</h2><p className="ds-sub" style={{ margin: 0 }}>{t.map_sub}</p></div>
+          {webgl && (
+            <div className="ds-langs" role="group" aria-label="Map view">
+              <button className={'ds-lang' + (!view3d ? ' on' : '')} onClick={() => setView3d(false)}>2D</button>
+              <button className={'ds-lang' + (view3d ? ' on' : '')} onClick={() => setView3d(true)}>3D</button>
+            </div>
+          )}
+        </div>
+        <div style={{ marginTop: 14 }}>
+          {view3d
+            ? <Suspense fallback={<BattlefieldMap t={t} />}><CinematicMap t={t} /></Suspense>
+            : <BattlefieldMap t={t} />}
+        </div>
       </div>
       <div className="ds-panel">
         <h2 className="ds-h2">{t.g_what_t}</h2>
@@ -120,7 +140,7 @@ function Guidelines({ t }) {
             <div className="fac" style={{ margin: 0 }} key={id}>
               <div className="fac-head"><h4>{teamLabel(t, id)}</h4><span className="fac-unlock">{t.window_label}</span></div>
               <p className="fac-tip" style={{ margin: '8px 0 0', fontSize: 15 }}>
-                <strong style={{ color: 'var(--amber-2)' }}>{teamServer(t, id)}</strong><br />{teamKorea(t, id)}
+                <strong style={{ color: 'var(--amber-2)' }}>{teamServer(t, id)}</strong><br />{teamArab(t, id)}
               </p>
             </div>
           ))}
@@ -184,13 +204,15 @@ function Register({ t, regs, persistRegs, flash }) {
     if (!nm) return flash(t.t_name)
     if (!pw || pw <= 0) return flash(t.t_power)
     if (!team) return flash(t.t_team)
-    const existing = regs.find((r) => r.name.toLowerCase() === nm.toLowerCase())
+    const myUid = AUTH.uid()
+    // Each member owns exactly one entry — the row created from this session's identity.
+    const existing = regs.find((r) => r.ownerUid && r.ownerUid === myUid)
     let next
     if (existing) {
-      next = regs.map((r) => r.id === existing.id ? { ...r, power: pw, team, ts: Date.now() } : r)
+      next = regs.map((r) => r.id === existing.id ? { ...r, name: nm, power: pw, team, ts: Date.now() } : r)
       flash(t.t_updated)
     } else {
-      next = [...regs, { id: uid(), name: nm, power: pw, team, role: null, ts: Date.now() }]
+      next = [...regs, { id: uid(), name: nm, power: pw, team, role: null, ts: Date.now(), ownerUid: myUid }]
       flash(t.t_registered)
     }
     persistRegs(next); setDone(true)
@@ -202,7 +224,7 @@ function Register({ t, regs, persistRegs, flash }) {
     <div className="ds-panel" style={{ textAlign: 'center', padding: 40 }}>
       <h2 className="ds-h2">{tf(t.done_t, { name: name.trim() })}</h2>
       <p className="ds-sub" style={{ maxWidth: 480, margin: '0 auto 18px' }}>
-        {teamLabel(t, team)} · {teamServer(t, team)} · {teamKorea(t, team)} · {t.power_label} {fmtPower(power)}.<br />{t.done_sub}
+        {teamLabel(t, team)} · {teamServer(t, team)} · {teamArab(t, team)} · {t.power_label} {fmtPower(power)}.<br />{t.done_sub}
       </p>
       <button className="ds-btn ghost" onClick={() => { setDone(false); setName(''); setPower(''); setTeam('') }}>{t.reg_another}</button>
     </div>
@@ -225,12 +247,12 @@ function Register({ t, regs, persistRegs, flash }) {
       <label className="ds-label">{t.choose_team}</label>
       <div className="ds-teamopts">
         {['A', 'B'].map((id) => (
-          <div key={id} className={'ds-teamcard' + (team === id ? ' on' : '')} onClick={() => setTeam(id)}>
+          <button type="button" key={id} className={'ds-teamcard' + (team === id ? ' on' : '')} aria-pressed={team === id} onClick={() => setTeam(id)}>
             <h4>{teamLabel(t, id)}</h4>
             <div className="srv">{teamServer(t, id)}</div>
-            <div className="kr">{teamKorea(t, id)}</div>
+            <div className="kr">{teamArab(t, id)}</div>
             <div className="kr" style={{ marginTop: 8 }}>{tf(t.count_reg, { n: counts[id], cap: CAP })}</div>
-          </div>
+          </button>
         ))}
       </div>
       <button className="ds-btn" style={{ marginTop: 20 }} onClick={submit}>{t.submit_reg}</button>
@@ -253,7 +275,7 @@ function Roster({ t, regs, editable, persistRegs, flash }) {
         return (
           <div className="ds-panel" key={team}>
             <h2 className="ds-h2">{teamLabel(t, team)} — {teamServer(t, team)}</h2>
-            <p className="ds-sub">{teamKorea(t, team)}</p>
+            <p className="ds-sub">{teamArab(t, team)}</p>
             <div className="ds-stats">
               <div className="ds-stat"><div className="n">{mains.length}<span style={{ fontSize: 14, color: 'var(--muted)' }}>/{MAIN_SLOTS}</span></div><div className="l">{t.stat_main}</div></div>
               <div className="ds-stat"><div className="n">{subs.length}<span style={{ fontSize: 14, color: 'var(--muted)' }}>/{SUB_SLOTS}</span></div><div className="l">{t.stat_sub}</div></div>
@@ -334,7 +356,7 @@ function BattlePlan({ t, regs, plans, persistPlans, flash }) {
   </tr>`).join('')
     const body = `<div style="font-family:Calibri,'Malgun Gothic',Arial,sans-serif;color:#1a1a1a;">
     <h1 style="color:#b06f1e;border-bottom:3px solid #e0922f;padding-bottom:6px;">${escapeHtml(t.wp_title)}</h1>
-    <p style="font-size:14px;"><b>${escapeHtml(teamLabel(t, team))}</b> &nbsp;|&nbsp; ${escapeHtml(teamServer(t, team))} &nbsp;|&nbsp; ${escapeHtml(teamKorea(t, team))}</p>
+    <p style="font-size:14px;"><b>${escapeHtml(teamLabel(t, team))}</b> &nbsp;|&nbsp; ${escapeHtml(teamServer(t, team))} &nbsp;|&nbsp; ${escapeHtml(teamArab(t, team))}</p>
     <p style="color:#666;font-size:12px;">${escapeHtml(t.wp_generated)} ${new Date().toLocaleString()}</p>
     <h2 style="color:#b06f1e;margin-top:22px;">${escapeHtml(t.wp_assign)}</h2>
     <table style="border-collapse:collapse;width:100%;font-size:12.5px;">
@@ -349,9 +371,9 @@ function BattlePlan({ t, regs, plans, persistPlans, flash }) {
       <th style="border:1px solid #c8b48a;padding:5px 8px;text-align:left;">${escapeHtml(t.col_power)}</th>
       <th style="border:1px solid #c8b48a;padding:5px 8px;text-align:left;">${escapeHtml(t.wp_role)}</th></tr>${rosterRows}
     </table>
-    <p style="color:#888;font-size:11px;margin-top:18px;">Mixy Alliance · ${escapeHtml(t.brand_sub)}</p>
+    <p style="color:#888;font-size:11px;margin-top:18px;">DSJ Alliance · ${escapeHtml(t._sub)}</p>
   </div>`
-    downloadWord(body, `Mixy_DesertStorm_BattlePlan_Team${team}.doc`)
+    downloadWord(body, `DSJ_DesertStorm_BattlePlan_Team${team}.doc`)
     flash(t.t_word)
   }
 
@@ -368,9 +390,9 @@ function BattlePlan({ t, regs, plans, persistPlans, flash }) {
         <div className="divider" />
         <div className="ds-teamopts">
           {['A', 'B'].map((id) => (
-            <div key={id} className={'ds-teamcard' + (team === id ? ' on' : '')} onClick={() => setTeam(id)}>
-              <h4>{teamLabel(t, id)}</h4><div className="srv">{teamServer(t, id)}</div><div className="kr">{teamKorea(t, id)}</div>
-            </div>
+            <button type="button" key={id} className={'ds-teamcard' + (team === id ? ' on' : '')} aria-pressed={team === id} onClick={() => setTeam(id)}>
+              <h4>{teamLabel(t, id)}</h4><div className="srv">{teamServer(t, id)}</div><div className="kr">{teamArab(t, id)}</div>
+            </button>
           ))}
         </div>
         <p className="note" style={{ marginTop: 14 }}>{tf(t.showing_players, { n: roster.length, m: assignedCount })}</p>
@@ -382,9 +404,9 @@ function BattlePlan({ t, regs, plans, persistPlans, flash }) {
             <p className="fac-tip">{f.tip}</p>
             <div className="chiprow">
               {roster.map((r) => (
-                <span key={r.id} className={'chip' + (f.players.includes(r.id) ? ' on' : '')} onClick={() => toggle(f.key, r.id)}>
+                <button type="button" key={r.id} className={'chip' + (f.players.includes(r.id) ? ' on' : '')} aria-pressed={f.players.includes(r.id)} onClick={() => toggle(f.key, r.id)}>
                   {r.name}<span className="pw">{fmtPower(r.power)}</span>
-                </span>
+                </button>
               ))}
             </div>
             <textarea className="ds-textarea" placeholder={t.mission_ph} value={f.mission} onChange={(e) => setMission(f.key, e.target.value)} />
@@ -413,14 +435,14 @@ function Management({ t, regs, persistRegs, flash }) {
         const ranked = rankTeam(regs, team)
         const rows = ranked.map((r, i) => ({
           Rank: i + 1, Name: r.name, 'First Squad Power': r.power, Role: pillText[r.computedRole],
-          Team: teamLabel(t, team), 'Server Time': teamServer(t, team), 'Korean Time': teamKorea(t, team),
+          Team: teamLabel(t, team), 'Server Time': teamServer(t, team), 'Arabn Time': teamArab(t, team),
           Registered: new Date(r.ts).toLocaleString(),
         }))
         const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ Rank: '', Name: '(no registrations)', 'First Squad Power': '' }])
         ws['!cols'] = [{ wch: 6 }, { wch: 22 }, { wch: 18 }, { wch: 10 }, { wch: 12 }, { wch: 18 }, { wch: 20 }, { wch: 22 }]
         XLSX.utils.book_append_sheet(wb, ws, `Team ${team}`)
       })
-    XLSX.writeFile(wb, 'Mixy_DesertStorm_Registrations.xlsx')
+    XLSX.writeFile(wb, 'DSJ_DesertStorm_Registrations.xlsx')
     flash(t.t_excel)
   }
 
@@ -442,7 +464,7 @@ function Management({ t, regs, persistRegs, flash }) {
         return (
           <div className="ds-panel" key={team}>
             <h2 className="ds-h2">{tf(t.team_regs, { team: teamLabel(t, team) })}</h2>
-            <p className="ds-sub">{teamServer(t, team)} · {teamKorea(t, team)}</p>
+            <p className="ds-sub">{teamServer(t, team)} · {teamArab(t, team)}</p>
             {list.length === 0 ? <div className="empty">{t.no_reg}</div> : (
               <div className="ds-tablewrap">
                 <table className="ds-table">
@@ -484,9 +506,9 @@ function Management({ t, regs, persistRegs, flash }) {
           <label className="ds-label">{t.choose_team}</label>
           <div className="ds-teamopts">
             {['A', 'B'].map((id) => (
-              <div key={id} className={'ds-teamcard' + (edit.team === id ? ' on' : '')} onClick={() => setEdit({ ...edit, team: id })}>
-                <h4>{teamLabel(t, id)}</h4><div className="srv">{teamServer(t, id)}</div><div className="kr">{teamKorea(t, id)}</div>
-              </div>
+              <button type="button" key={id} className={'ds-teamcard' + (edit.team === id ? ' on' : '')} aria-pressed={edit.team === id} onClick={() => setEdit({ ...edit, team: id })}>
+                <h4>{teamLabel(t, id)}</h4><div className="srv">{teamServer(t, id)}</div><div className="kr">{teamArab(t, id)}</div>
+              </button>
             ))}
           </div>
           <div className="flexbtns" style={{ marginTop: 18 }}>
@@ -507,10 +529,36 @@ function SaveStatus({ status, t }) {
   return <span className={'save-status ' + cls}>{label}</span>
 }
 
+/* ── Loading Skeleton ── */
+function LoadingSkeleton() {
+  return (
+    <div aria-busy="true" aria-live="polite">
+      <div className="ds-panel">
+        <div className="sk sk-title" />
+        <div className="sk sk-line" />
+        <div className="sk sk-line" style={{ width: '72%' }} />
+      </div>
+      <div className="ds-stats">
+        {[0, 1, 2, 3].map((i) => (
+          <div className="ds-stat" key={i}>
+            <div className="sk sk-num" />
+            <div className="sk sk-line" style={{ width: '60%', margin: '10px 0 0' }} />
+          </div>
+        ))}
+      </div>
+      <div className="ds-panel">
+        <div className="sk sk-row" /><div className="sk sk-row" /><div className="sk sk-row" />
+      </div>
+    </div>
+  )
+}
+
 /* ── Root App ── */
 export default function App() {
   const [lang, setLang] = useState('en')
-  const [role, setRole] = useState(null)
+  const [role, setRole] = useState(null)        // 'member' | 'management', set from auth
+  const [authReady, setAuthReady] = useState(false)
+  const [showLogin, setShowLogin] = useState(false)
   const [tab, setTab] = useState('guidelines')
   const [regs, setRegs] = useState([])
   const [plans, setPlans] = useState({ A: null, B: null })
@@ -518,16 +566,25 @@ export default function App() {
   const [toast, setToast] = useState('')
   const [saveStatus, setSaveStatus] = useState(null)
   const saveTimer = useRef(null)
+  const regsRef = useRef([])
 
   const t = useMemo(() => I18N[lang], [lang])
+  const dir = lang === 'ar' ? 'rtl' : 'ltr'
 
   useEffect(() => {
     let unsubRegs, unsubPlans
     let regsReady = false, plansReady = false
     const checkLoaded = () => { if (regsReady && plansReady) setLoaded(true) }
-    unsubRegs = STORE.onRegs((list) => { setRegs(list); regsReady = true; checkLoaded() })
-    unsubPlans = STORE.onPlans((p) => { setPlans(p); plansReady = true; checkLoaded() })
-    return () => { unsubRegs && unsubRegs(); unsubPlans && unsubPlans() }
+    const unsubAuth = AUTH.watch(({ user, isManager }) => {
+      setRole(user ? (isManager ? 'management' : 'member') : null)
+      setAuthReady(true)
+      if (user && !unsubRegs) {
+        unsubRegs = STORE.onRegs((list) => { setRegs(list); regsReady = true; checkLoaded() })
+        unsubPlans = STORE.onPlans((p) => { setPlans(p); plansReady = true; checkLoaded() })
+      }
+    })
+    AUTH.ensureAnon().catch(() => { })
+    return () => { unsubAuth && unsubAuth(); unsubRegs && unsubRegs(); unsubPlans && unsubPlans() }
   }, [])
 
   useEffect(() => {
@@ -545,10 +602,13 @@ export default function App() {
     saveTimer.current = setTimeout(() => setSaveStatus(null), 2500)
   }
 
+  useEffect(() => { regsRef.current = regs }, [regs])
+
   const persistRegs = useCallback((next) => {
+    const prev = regsRef.current
     setRegs(next)
     setSaveStatus('saving')
-    STORE.setRegs(next).then(() => showSave(true)).catch(() => showSave(false))
+    STORE.applyRegChanges(prev, next).then(() => showSave(true)).catch(() => showSave(false))
   }, [])
 
   const persistPlans = useCallback((next) => {
@@ -565,9 +625,14 @@ export default function App() {
     </div>
   )
 
-  if (!role) return <LoginGate t={t} onEnter={setRole} langSwitch={LangSwitch} />
+  if (!authReady || !role) return (
+    <div className="ds-root" dir={dir} lang={lang}>
+      <style>{CSS}</style>
+      <div className="empty" style={{ paddingTop: 80, textAlign: 'center' }}>{t.conn_connecting}</div>
+    </div>
+  )
 
-  const canMember = role === 'member' || role === 'management'
+  const canMember = true               // everyone signed in is at least a member
   const isMgmt = role === 'management'
   const tabs = [
     { id: 'guidelines', label: t.tab_guidelines },
@@ -577,23 +642,25 @@ export default function App() {
     isMgmt && { id: 'manage', label: t.tab_manage },
   ].filter(Boolean)
 
-  const roleColor = role === 'viewer' ? '#a39c80' : role === 'member' ? '#e0922f' : '#7fa84a'
-  const roleText = role === 'viewer' ? t.role_viewer : role === 'member' ? t.role_member : t.role_mgmt
+  const roleColor = role === 'management' ? '#7fa84a' : '#e0922f'
+  const roleText = role === 'management' ? t.role_mgmt : t.role_member
 
   return (
-    <div className="ds-root">
+    <div className="ds-root" dir={dir} lang={lang}>
       <style>{CSS}</style>
       <div className="ds-wrap">
         <header className="ds-top">
           <div className="ds-brand">
-            <div className="ds-emblem"><span>M</span></div>
-            <div><h1>Mixy Alliance</h1><p>{t.brand_sub}</p></div>
+            <div className="ds-emblem"><span>DSJ</span></div>
+            <div><h1>DSJ Alliance</h1><p>{t.brand_sub}</p></div>
           </div>
           <div className="ds-right">
             {LangSwitch}
             <SaveStatus status={saveStatus} t={t} />
             <span className="ds-badge"><i style={{ background: roleColor }} />{roleText}</span>
-            <button className="ds-logout" onClick={() => { setRole(null); setTab('guidelines') }}>{t.signout}</button>
+            {isMgmt
+              ? <button className="ds-logout" onClick={async () => { await AUTH.signOutToAnon(); setTab('guidelines') }}>{t.signout}</button>
+              : <button className="ds-logout" onClick={() => setShowLogin(true)}>{t.role_mgmt}</button>}
           </div>
         </header>
 
@@ -603,14 +670,20 @@ export default function App() {
           ))}
         </nav>
 
-        {!loaded && <div className="empty" style={{ paddingTop: 60 }}>Connecting to database…</div>}
-        {loaded && tab === 'guidelines' && <Guidelines t={t} />}
-        {loaded && tab === 'register' && canMember && <Register t={t} regs={regs} persistRegs={persistRegs} flash={flash} />}
-        {loaded && tab === 'roster' && canMember && <Roster t={t} regs={regs} editable={isMgmt} persistRegs={persistRegs} flash={flash} />}
-        {loaded && tab === 'plan' && isMgmt && <BattlePlan t={t} regs={regs} plans={plans} persistPlans={persistPlans} flash={flash} />}
-        {loaded && tab === 'manage' && isMgmt && <Management t={t} regs={regs} persistRegs={persistRegs} flash={flash} />}
+        <main className="ds-view" key={loaded ? tab : 'loading'}>
+          {!loaded ? <LoadingSkeleton /> : (
+            <>
+              {tab === 'guidelines' && <Guidelines t={t} />}
+              {tab === 'register' && canMember && <Register t={t} regs={regs} persistRegs={persistRegs} flash={flash} />}
+              {tab === 'roster' && canMember && <Roster t={t} regs={regs} editable={isMgmt} persistRegs={persistRegs} flash={flash} />}
+              {tab === 'plan' && isMgmt && <BattlePlan t={t} regs={regs} plans={plans} persistPlans={persistPlans} flash={flash} />}
+              {tab === 'manage' && isMgmt && <Management t={t} regs={regs} persistRegs={persistRegs} flash={flash} />}
+            </>
+          )}
+        </main>
       </div>
       {toast && <div className="toast">{toast}</div>}
+      {showLogin && <ManagementLogin t={t} onClose={() => setShowLogin(false)} />}
     </div>
   )
 }

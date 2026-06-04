@@ -5,7 +5,7 @@ export const fmtPower = (n) => (Number(n) || 0).toLocaleString('en-US', { maximu
 export const tf = (str, vars) => Object.keys(vars || {}).reduce((s, k) => s.split('{' + k + '}').join(vars[k]), str)
 export const teamLabel = (t, id) => id === 'A' ? t.team_a : t.team_b
 export const teamServer = (t, id) => id === 'A' ? t.team_a_server : t.team_b_server
-export const teamKorea = (t, id) => id === 'A' ? t.team_a_korea : t.team_b_korea
+export const teamArab = (t, id) => id === 'A' ? t.team_a_arab : t.team_b_arab
 
 export function rankTeam(regs, team) {
   const list = regs.filter((r) => r.team === team)
